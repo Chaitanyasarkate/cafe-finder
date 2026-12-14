@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#2c1e16" />
+    <title>Roast &amp; Route — Cafe Finder</title>
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Left Collapsible Sidebar -->
+      <aside id="sidebar" class="sidebar" aria-label="Cafe search and results">
+        <header class="sidebar-header">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">☕</span>
+            <div>
+              <h1 class="brand-title">Roast &amp; Route</h1>
+              <p class="brand-subtitle" id="user-location-label">Locating...</p>
+            </div>
+          </div>
+          <div class="header-actions">
+            <button
+              id="theme-toggle-btn"
+              class="icon-btn"
+              type="button"
+              aria-label="Toggle dark mode"
+              title="Toggle light/dark theme"
+            >
+              <span id="theme-toggle-icon" aria-hidden="true">🌙</span>
+            </button>
+            <button
+              id="sidebar-collapse-btn"
+              class="icon-btn"
+              type="button"
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- Sidebar Tabs: Nearby vs Saved Cafes vs My Coffee Log -->
+        <div class="sidebar-tabs" id="sidebar-tabs" role="tablist" aria-label="Cafe views">
+          <button
+            type="button"
+            class="tab-btn is-active"
+            role="tab"
+            aria-selected="true"
+            data-tab="nearby"
+          >
+            Nearby
+          </button>
+          <button
+            type="button"
+            class="tab-btn"
+            role="tab"
+            aria-selected="false"
+            data-tab="saved"
+          >
+            Saved
+            <span class="tab-badge" id="saved-count-badge">0</span>
+          </button>
+          <button
+            type="button"
+            class="tab-btn"
+            role="tab"
+            aria-selected="false"
+            data-tab="log"
+          >
+            Coffee Log
+            <span class="tab-badge" id="log-count-badge">0</span>
+          </button>
+        </div>
+
+        <!-- Search & Filter Controls -->
+        <div class="search-section">
+          <div class="search-box">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Search neighborhood, city, or cafe..."
+              autocomplete="off"
+              aria-label="Search neighborhood, city, or cafe"
+            />
+            <button
+              id="search-clear-btn"
+              class="search-clear-btn hidden"
+              type="button"
+              aria-label="Clear search"
+            >
+              ✕
+            </button>
+            <button
+              id="ai-search-toggle"
+              class="ai-search-btn hidden"
+              type="button"
+              aria-pressed="false"
+              title="Toggle AI Natural Language Search (press Enter to search)"
+            >
+              ✨ AI
+            </button>
+          </div>
+
+          <div class="location-quick-row">
+            <button
+              id="use-location-btn"
+              class="use-location-btn"
+              type="button"
+              title="Jump back to your real-time GPS location"
+            >
+              <span aria-hidden="true">📍</span>
+              Use My Current Location
+            </button>
+
+            <label class="toggle-switch live-track-toggle" for="live-track-toggle" title="Continuously update your position as you walk">
+              <input type="checkbox" id="live-track-toggle" role="switch" />
+              <span class="toggle-track" aria-hidden="true"></span>
+              <span class="toggle-label">Live Track</span>
+            </label>
+          </div>
+
+          <div class="work-mode-row">
+            <label class="toggle-switch work-mode-toggle" for="work-mode-toggle">
+              <input type="checkbox" id="work-mode-toggle" role="switch" />
+              <span class="toggle-track" aria-hidden="true"></span>
+              <span class="toggle-label">💻 Work-From-Cafe</span>
+            </label>
+            <button
+              id="meet-middle-btn"
+              class="meet-middle-btn"
+              type="button"
+              title="Find cafes equidistant between two locations"
+            >
+              🤝 Meet in Middle
+            </button>
+          </div>
+
+          <div class="filter-controls-row">
+            <label class="toggle-switch" for="open-now-toggle">
+              <input type="checkbox" id="open-now-toggle" role="switch" />
+              <span class="toggle-track" aria-hidden="true"></span>
+              <span class="toggle-label">Open Now</span>
+            </label>
+
+            <div class="segmented-control" id="rating-filter" role="group" aria-label="Minimum rating">
+              <button type="button" class="seg-btn is-active" data-min-rating="0">All</button>
+              <button type="button" class="seg-btn" data-min-rating="3.5">3.5+</button>
+              <button type="button" class="seg-btn" data-min-rating="4">4.0+</button>
+              <button type="button" class="seg-btn" data-min-rating="4.5">4.5+</button>
+            </div>
+
+            <label class="radius-select-wrap" aria-label="Search radius">
+              <select id="radius-filter" class="radius-select">
+                <option value="1000">1 km</option>
+                <option value="2000" selected>2 km</option>
+                <option value="5000">5 km</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="filter-chips" id="filter-chips" role="group" aria-label="Amenity filters">
+            <button type="button" class="chip" data-amenity="wifi">Wi-Fi</button>
+            <button type="button" class="chip" data-amenity="outdoor">Outdoor</button>
+            <button type="button" class="chip" data-amenity="quiet">Quiet</button>
+            <button type="button" class="chip" data-amenity="roastery">Roastery</button>
+          </div>
+        </div>
+
+        <!-- Results Meta & List -->
+        <div class="results-meta">
+          <span id="results-count" class="results-count">Finding nearby cafes...</span>
+          <button id="reset-filters-btn" class="text-btn hidden" type="button">Reset filters</button>
+        </div>
+
+        <div id="cafe-list" class="cafe-list" role="list"></div>
+
+        <!-- Multi-Stop Coffee Crawl Tray -->
+        <section id="crawl-tray" class="crawl-tray hidden" aria-label="Coffee Crawl route planner"></section>
+
+        <!-- Slide-over Detail Drawer -->
+        <section
+          id="detail-drawer"
+          class="detail-drawer"
+          aria-label="Selected cafe details"
+          aria-hidden="true"
+        ></section>
+      </aside>
+
+      <!-- Right Interactive Map Container -->
+      <main id="map-pane" class="map-pane">
+        <button
+          id="sidebar-expand-btn"
+          class="floating-expand-btn hidden"
+          type="button"
+          aria-label="Expand sidebar"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="9 18 15 12 9 6"></polyline>
+          </svg>
+          <span>Cafes</span>
+        </button>
+
+        <div id="location-banner" class="location-banner hidden" role="status" aria-live="polite">
+          <div class="location-banner-content">
+            <span class="banner-icon" aria-hidden="true">📍</span>
+            <span id="location-banner-text">Using default location.</span>
+          </div>
+          <button id="search-area-btn" class="banner-action-btn" type="button">
+            Search this area
+          </button>
+        </div>
+
+        <button
+          id="recenter-btn"
+          class="recenter-fab"
+          type="button"
+          aria-label="Recenter on Me"
+          title="Recenter on Me"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M12 2v3m0 14v3M2 12h3m14 0h3"></path>
+            <circle cx="12" cy="12" r="7"></circle>
+          </svg>
+          <span>Recenter on Me</span>
+        </button>
+
+        <div id="location-permission-prompt" class="location-permission-prompt hidden" role="alert">
+          <div class="permission-card">
+            <span class="permission-icon" aria-hidden="true">📍</span>
+            <h2 id="permission-title">Location Access Required</h2>
+            <p id="permission-message">
+              Please allow Location Access in your browser settings so we can find real cafes near you.
+            </p>
+            <button id="retry-location-btn" class="primary-btn" type="button">
+              Retry Location
+            </button>
+          </div>
+        </div>
+
+        <div id="map-container" class="map-container" aria-label="Interactive cafe map"></div>
+      </main>
+    </div>
+
+    <!-- Full-Screen Photo Lightbox Modal -->
+    <div id="photo-lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Cafe photo viewer">
+      <button type="button" id="lightbox-close" class="lightbox-close" aria-label="Close photo viewer">✕</button>
+      <button type="button" id="lightbox-prev" class="lightbox-nav lightbox-prev" aria-label="Previous photo">‹</button>
+      <img id="lightbox-img" class="lightbox-img" src="" alt="Cafe photo" />
+      <button type="button" id="lightbox-next" class="lightbox-nav lightbox-next" aria-label="Next photo">›</button>
+      <div id="lightbox-counter" class="lightbox-counter">1 / 1</div>
+    </div>
+
+    <!-- Meet in the Middle Modal -->
+    <div id="meet-middle-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="meet-middle-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="meet-middle-title">🤝 Meet in the Middle</h2>
+          <button type="button" id="middle-close-btn" class="icon-btn" aria-label="Close modal">✕</button>
+        </div>
+        <p class="modal-desc">Enter two starting locations to find cafes near the geographic midpoint.</p>
+        <div class="modal-field">
+          <div class="modal-field-top">
+            <label for="middle-loc-a">Person A Location</label>
+            <button type="button" id="middle-use-gps-a" class="text-btn">Use My Location</button>
+          </div>
+          <input id="middle-loc-a" type="text" placeholder="Enter address or neighborhood..." autocomplete="off" />
+        </div>
+        <div class="modal-field">
+          <label for="middle-loc-b">Person B (Friend) Location</label>
+          <input id="middle-loc-b" type="text" placeholder="Enter friend's address or neighborhood..." autocomplete="off" />
+        </div>
+        <p id="middle-error" class="modal-error hidden"></p>
+        <div class="modal-actions">
+          <button type="button" id="middle-clear-btn" class="chip">Clear</button>
+          <button type="button" id="middle-find-btn" class="primary-btn">Find Midpoint Cafes</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "Roast & Route — Cafe Finder",
+  "short_name": "Roast & Route",
+  "description": "Discover specialty cafes, work-friendly spots, AI review summaries, and multi-stop coffee crawls.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf6f0",
+  "theme_color": "#2c1e16",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
