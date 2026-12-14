@@ -790,19 +790,23 @@ async function initLocationAndMap() {
         },
       });
 
-      googleMapController.attachPlacesAutocomplete(dom.searchInput, async (selectedPlace) => {
-        if (getState().aiSearchEnabled) return;
-        dom.searchInput.value = '';
-        updateFilters({ query: '' });
-        googleMapController.clearMeetMiddleMarkers();
-        googleMapController.setSearchAnchor(selectedPlace, selectedPlace.label);
-        setState({
-          searchAreaLabel: selectedPlace.label,
-          meetMiddle: null,
-          activeTab: 'nearby',
-        });
-        await fetchCafesForCenter(selectedPlace, getState().radiusMeters);
-      });
+      googleMapController.attachPlacesAutocomplete(
+        dom.searchInput,
+        async (selectedPlace) => {
+          if (getState().aiSearchEnabled) return;
+          dom.searchInput.value = '';
+          updateFilters({ query: '' });
+          googleMapController.clearMeetMiddleMarkers();
+          googleMapController.setSearchAnchor(selectedPlace, selectedPlace.label);
+          setState({
+            searchAreaLabel: selectedPlace.label,
+            meetMiddle: null,
+            activeTab: 'nearby',
+          });
+          await fetchCafesForCenter(selectedPlace, getState().radiusMeters);
+        },
+        { shouldSuggest: () => !getState().aiSearchEnabled }
+      );
 
       googleMapController.attachPlacesAutocomplete(dom.middleLocA, (place) => {
         middleDraft.locA = place;

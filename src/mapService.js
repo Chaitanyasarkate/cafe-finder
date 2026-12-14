@@ -19,7 +19,7 @@ export function loadGoogleMaps() {
   if (!apiKey || apiKey === 'your_api_key_here') {
     return Promise.reject(
       new Error(
-        'Missing VITE_GOOGLE_MAPS_API_KEY in .env. Add a valid Google Maps API key with Maps JS, Places (New), and Directions enabled.'
+        'Missing VITE_GOOGLE_MAPS_API_KEY in .env. Add a valid Google Maps API key with Maps JS, Places (New), and Routes enabled.'
       )
     );
   }
@@ -89,10 +89,6 @@ function buildLocationErrorMessage(error) {
   return 'Location is currently unavailable. Please enable device location services and click "Retry Location".';
 }
 
-/**
- * Requests the user's high-accuracy real-time coordinates via navigator.geolocation.getCurrentPosition.
- * Never falls back to fake coordinates.
- */
 export function requestUserLocation() {
   if (!('geolocation' in navigator)) {
     return Promise.resolve({
@@ -137,9 +133,6 @@ export function requestUserLocation() {
   });
 }
 
-/**
- * Watches the user's real-time GPS position using navigator.geolocation.watchPosition.
- */
 export function watchUserLocation(onUpdate, onError) {
   if (!('geolocation' in navigator)) {
     onError?.('Geolocation is not supported by this browser.');
@@ -165,6 +158,60 @@ export function stopWatchingLocation(watchId) {
   if (watchId != null && 'geolocation' in navigator) {
     navigator.geolocation.clearWatch(watchId);
   }
+}
+
+/**
+ * Computes open/closed status locally from regularOpeningHours.periods
+ * without calling Place.prototype.isOpen() (which is beta-only).
+ */
+function computeIsOpenFromHours(regularOpeningHours) {
+  const periods = regularOpeningHours?.periods;
+  if (!Array.isArray(periods) || periods.length === 0) {
+    return true;
+  }
+
+  // 24-hour place (single period with open day 0, 00:00 and no close)
+  if (periods.length === 1 && periods[0].open && !periods[0].close) {
+    return true;
+  }
+
+  const now = new Date();
+  const currentMinutes = now.getDay() * 1440 + now.getHours() * 60 + now.getMinutes();
+
+  for (const period of periods) {
+    if (!period.open) continue;
+    const openMin =
+      period.open.day * 1440 + (period.open.hour ?? 0) * 60 + (period.open.minute ?? 0);
+
+    if (!period.close) {
+      if (currentMinutes >= openMin) return true;
+      continue;
+    }
+
+    let closeMin =
+      period.close.day * 1440 + (period.close.hour ?? 0) * 60 + (period.close.minute ?? 0);
+
+    // Handle week wrap-around (e.g., Saturday night into Sunday morning)
+    if (closeMin <= openMin) {
+      closeMin += 7 * 1440;
+      const wrappedNow =
+        currentMinutes < openMin ? currentMinutes + 7 * 1440 : currentMinutes;
+      if (wrappedNow >= openMin && wrappedNow < closeMin) return true;
+    } else if (currentMinutes >= openMin && currentMinutes < closeMin) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function formatDurationMs(durationMillis) {
+  if (typeof durationMillis !== 'number' || Number.isNaN(durationMillis)) return null;
+  const totalMinutes = Math.max(1, Math.round(durationMillis / 60000));
+  if (totalMinutes >= 60) {
+    return `${Math.floor(totalMinutes / 60)} hr ${totalMinutes % 60} min`;
+  }
+  return `${totalMinutes} min`;
 }
 
 function createYouMarkerElement() {
@@ -201,7 +248,7 @@ function mapReviews(rawReviews = []) {
 }
 
 /**
- * Initializes Google Maps inside `container` and returns a controller for markers, Places, and Directions.
+ * Initializes Google Maps inside `container` using modern Places (New) & Routes APIs.
  */
 export async function createGoogleMapController(
   container,
@@ -212,9 +259,9 @@ export async function createGoogleMapController(
     Map,
     AdvancedMarkerElement,
     Place,
-    Autocomplete,
-    DirectionsService,
-    DirectionsRenderer,
+    AutocompleteSuggestion,
+    AutocompleteSessionToken,
+    Route,
   } = libs;
 
   let currentTheme = theme;
@@ -223,6 +270,7 @@ export async function createGoogleMapController(
   let lastCafes = [];
   let lastSelectedCafe = null;
   let lastOnSelectCafe = null;
+  let activePolylines = [];
 
   const createMapInstance = (mapCenter, mapZoom, mapTheme) =>
     new Map(container, {
@@ -237,19 +285,6 @@ export async function createGoogleMapController(
     });
 
   let map = createMapInstance(center, currentZoom, currentTheme);
-
-  const directionsService = DirectionsService ? new DirectionsService() : null;
-  let directionsRenderer = DirectionsRenderer
-    ? new DirectionsRenderer({
-        map,
-        suppressMarkers: true,
-        polylineOptions: {
-          strokeColor: currentTheme === 'dark' ? '#6ee7b7' : '#2d5a3d',
-          strokeWeight: 5,
-          strokeOpacity: 0.9,
-        },
-      })
-    : null;
 
   let youMarker = new AdvancedMarkerElement({
     map,
@@ -296,6 +331,25 @@ export async function createGoogleMapController(
         });
       });
     markerClusterer.addMarkers(cafeMarkers);
+  };
+
+  const clearPolylines = () => {
+    activePolylines.forEach((line) => line.setMap(null));
+    activePolylines = [];
+  };
+
+  const renderRoutePolylines = (route) => {
+    clearPolylines();
+    if (!route?.createPolylines) return;
+    const strokeColor = currentTheme === 'dark' ? '#6ee7b7' : '#2d5a3d';
+    activePolylines = route.createPolylines({
+      polylineOptions: {
+        map,
+        strokeColor,
+        strokeWeight: 5,
+        strokeOpacity: 0.9,
+      },
+    });
   };
 
   return {
@@ -421,6 +475,7 @@ export async function createGoogleMapController(
       markerClusterer.clearMarkers();
       if (youMarker) youMarker.map = null;
       if (searchAnchorMarker) searchAnchorMarker.map = null;
+      activePolylines.forEach((line) => line.setMap(null));
 
       map = createMapInstance(mapCenter, currentZoom, currentTheme);
       attachMapListeners(map);
@@ -446,16 +501,11 @@ export async function createGoogleMapController(
         });
       }
 
-      if (directionsRenderer) {
-        directionsRenderer.setMap(map);
-        directionsRenderer.setOptions({
-          polylineOptions: {
-            strokeColor: currentTheme === 'dark' ? '#6ee7b7' : '#2d5a3d',
-            strokeWeight: 5,
-            strokeOpacity: 0.9,
-          },
-        });
-      }
+      const strokeColor = currentTheme === 'dark' ? '#6ee7b7' : '#2d5a3d';
+      activePolylines.forEach((line) => {
+        line.setOptions({ strokeColor });
+        line.setMap(map);
+      });
 
       markerClusterer = new MarkerClusterer({ map, markers: [] });
       rebuildMarkersOnMap();
@@ -478,29 +528,106 @@ export async function createGoogleMapController(
       }
     },
 
-    attachPlacesAutocomplete(inputElement, onPlaceSelected) {
-      if (!Autocomplete || !inputElement) return null;
+    /**
+     * Modern Places Autocomplete using AutocompleteSuggestion (no legacy Autocomplete).
+     */
+    attachPlacesAutocomplete(inputElement, onPlaceSelected, { shouldSuggest = () => true } = {}) {
+      if (!AutocompleteSuggestion || !inputElement) return null;
 
-      const autocomplete = new Autocomplete(inputElement, {
-        fields: ['geometry', 'name', 'formatted_address'],
+      const parent = inputElement.parentElement;
+      if (!parent) return null;
+      if (getComputedStyle(parent).position === 'static') {
+        parent.style.position = 'relative';
+      }
+
+      const dropdown = document.createElement('div');
+      dropdown.className = 'places-suggestions hidden';
+      dropdown.setAttribute('role', 'listbox');
+      parent.appendChild(dropdown);
+
+      let sessionToken = AutocompleteSessionToken ? new AutocompleteSessionToken() : undefined;
+      let debounceTimer = null;
+
+      const hideDropdown = () => {
+        dropdown.classList.add('hidden');
+        dropdown.innerHTML = '';
+      };
+
+      const fetchSuggestions = async (query) => {
+        if (!shouldSuggest() || query.trim().length < 3) {
+          hideDropdown();
+          return;
+        }
+
+        try {
+          const mapCenter = map.getCenter();
+          const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({
+            input: query.trim(),
+            sessionToken,
+            locationBias: mapCenter
+              ? { center: { lat: mapCenter.lat(), lng: mapCenter.lng() }, radius: 50000 }
+              : undefined,
+          });
+
+          if (!suggestions?.length) {
+            hideDropdown();
+            return;
+          }
+
+          dropdown.innerHTML = '';
+          suggestions.slice(0, 5).forEach((s) => {
+            const pred = s.placePrediction;
+            if (!pred) return;
+
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'places-suggestion-item';
+            item.setAttribute('role', 'option');
+            item.textContent = pred.text?.text ?? '';
+
+            item.addEventListener('mousedown', async (e) => {
+              e.preventDefault();
+              hideDropdown();
+              try {
+                const place = pred.toPlace();
+                await place.fetchFields({
+                  fields: ['displayName', 'formattedAddress', 'location'],
+                });
+                if (!place.location) return;
+                const nextCenter = { lat: place.location.lat(), lng: place.location.lng() };
+                map.panTo(nextCenter);
+                map.setZoom(14);
+                sessionToken = AutocompleteSessionToken
+                  ? new AutocompleteSessionToken()
+                  : undefined;
+                onPlaceSelected({
+                  ...nextCenter,
+                  label: place.displayName || place.formattedAddress || 'Selected Area',
+                });
+              } catch {
+                // Ignore selection error
+              }
+            });
+
+            dropdown.appendChild(item);
+          });
+
+          dropdown.classList.remove('hidden');
+        } catch {
+          hideDropdown();
+        }
+      };
+
+      inputElement.addEventListener('input', (e) => {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => fetchSuggestions(e.target.value), 260);
       });
-      autocomplete.bindTo('bounds', map);
 
-      autocomplete.addListener('place_changed', () => {
-        const place = autocomplete.getPlace();
-        const loc = place?.geometry?.location;
-        if (!loc) return;
-
-        const nextCenter = { lat: loc.lat(), lng: loc.lng() };
-        map.panTo(nextCenter);
-        map.setZoom(14);
-        onPlaceSelected({
-          ...nextCenter,
-          label: place.name || place.formatted_address || 'Selected Area',
-        });
+      inputElement.addEventListener('blur', () => {
+        setTimeout(hideDropdown, 150);
       });
 
-      return autocomplete;
+      return { hideDropdown };
     },
 
     syncCafeMarkers(cafes, selectedCafe, onSelectCafe) {
@@ -558,16 +685,7 @@ export async function createGoogleMapController(
           const photos = p.photos?.slice(0, 6).map((ph) => ph.getURI({ maxWidth: 800 })) ?? [];
           const reviews = mapReviews(p.reviews ?? []);
           const vibeTags = scanVibeTags(reviews, p.displayName ?? '');
-
-          let isOpen = true;
-          try {
-            if (typeof p.isOpen === 'function') {
-              const openResult = p.isOpen();
-              if (typeof openResult === 'boolean') isOpen = openResult;
-            }
-          } catch {
-            isOpen = true;
-          }
+          const isOpen = computeIsOpenFromHours(p.regularOpeningHours);
 
           return {
             id: p.id,
@@ -650,15 +768,7 @@ export async function createGoogleMapController(
         const photos =
           place.photos?.slice(0, 6).map((photo) => photo.getURI({ maxWidth: 800 })) ?? [];
         const reviews = mapReviews(place.reviews ?? []);
-        let isOpen = true;
-        try {
-          if (typeof place.isOpen === 'function') {
-            const openRes = place.isOpen();
-            if (typeof openRes === 'boolean') isOpen = openRes;
-          }
-        } catch {
-          isOpen = true;
-        }
+        const isOpen = computeIsOpenFromHours(place.regularOpeningHours);
 
         return {
           id: place.id ?? placeId,
@@ -687,33 +797,39 @@ export async function createGoogleMapController(
     },
 
     async drawDirections(origin, destination, travelMode = 'walking') {
-      if (!directionsService || !directionsRenderer || !origin || !destination) {
+      if (!Route?.computeRoutes || !origin || !destination) {
         return null;
       }
 
       const modeMap = {
-        walking: window.google.maps.TravelMode.WALKING,
-        driving: window.google.maps.TravelMode.DRIVING,
-        transit: window.google.maps.TravelMode.TRANSIT,
+        walking: 'WALKING',
+        driving: 'DRIVING',
+        transit: 'TRANSIT',
       };
 
       try {
-        directionsRenderer.setMap(map);
-        const result = await directionsService.route({
+        const { routes } = await Route.computeRoutes({
           origin: { lat: origin.lat, lng: origin.lng },
           destination: { lat: destination.lat, lng: destination.lng },
-          travelMode: modeMap[travelMode] ?? window.google.maps.TravelMode.WALKING,
+          travelMode: modeMap[travelMode] ?? 'WALKING',
+          fields: ['path', 'distanceMeters', 'durationMillis'],
         });
 
-        directionsRenderer.setDirections(result);
-        const leg = result.routes?.[0]?.legs?.[0];
+        const route = routes?.[0];
+        if (!route) {
+          clearPolylines();
+          return { durationText: null, distanceText: null, status: 'no_route' };
+        }
+
+        renderRoutePolylines(route);
+
         return {
-          durationText: leg?.duration?.text ?? null,
-          distanceText: leg?.distance?.text ?? null,
+          durationText: formatDurationMs(route.durationMillis),
+          distanceText: formatDistance(route.distanceMeters),
           status: 'ok',
         };
       } catch {
-        directionsRenderer.setDirections({ routes: [] });
+        clearPolylines();
         return {
           durationText: null,
           distanceText: null,
@@ -723,59 +839,60 @@ export async function createGoogleMapController(
     },
 
     async drawOptimizedCrawlRoute(origin, crawlCafes = [], travelMode = 'walking') {
-      if (!directionsService || !directionsRenderer || crawlCafes.length < 2) {
+      if (!Route?.computeRoutes || crawlCafes.length < 2) {
         return null;
       }
 
       const modeMap = {
-        walking: window.google.maps.TravelMode.WALKING,
-        driving: window.google.maps.TravelMode.DRIVING,
-        transit: window.google.maps.TravelMode.TRANSIT,
+        walking: 'WALKING',
+        driving: 'DRIVING',
+        transit: 'TRANSIT',
       };
 
+      const mappedMode = modeMap[travelMode] ?? 'WALKING';
       const start = origin
         ? { lat: origin.lat, lng: origin.lng }
         : { lat: crawlCafes[0].coordinates.lat, lng: crawlCafes[0].coordinates.lng };
       const stops = origin ? crawlCafes : crawlCafes.slice(1);
       const destinationStop = stops[stops.length - 1];
-      const waypoints = stops.slice(0, -1).map((c) => ({
-        location: { lat: c.coordinates.lat, lng: c.coordinates.lng },
-        stopover: true,
+      const intermediates = stops.slice(0, -1).map((c) => ({
+        lat: c.coordinates.lat,
+        lng: c.coordinates.lng,
       }));
 
       try {
-        directionsRenderer.setMap(map);
-        const result = await directionsService.route({
+        const request = {
           origin: start,
           destination: {
             lat: destinationStop.coordinates.lat,
             lng: destinationStop.coordinates.lng,
           },
-          waypoints,
-          optimizeWaypoints: true,
-          travelMode: modeMap[travelMode] ?? window.google.maps.TravelMode.WALKING,
-        });
+          intermediates,
+          travelMode: mappedMode,
+          fields: ['path', 'distanceMeters', 'durationMillis', 'optimizedIntermediateWaypointIndices'],
+        };
 
-        directionsRenderer.setDirections(result);
-        const route = result.routes?.[0];
-        const legs = route?.legs ?? [];
-        const totalMeters = legs.reduce((sum, l) => sum + (l.distance?.value ?? 0), 0);
-        const totalSeconds = legs.reduce((sum, l) => sum + (l.duration?.value ?? 0), 0);
+        if (mappedMode !== 'TRANSIT' && intermediates.length > 0) {
+          request.optimizeWaypointOrder = true;
+        }
 
-        const totalMinutes = Math.max(1, Math.round(totalSeconds / 60));
-        const durationText =
-          totalMinutes >= 60
-            ? `${Math.floor(totalMinutes / 60)} hr ${totalMinutes % 60} min`
-            : `${totalMinutes} min`;
+        const { routes } = await Route.computeRoutes(request);
+        const route = routes?.[0];
+        if (!route) {
+          clearPolylines();
+          return { durationText: null, distanceText: null, status: 'no_route' };
+        }
+
+        renderRoutePolylines(route);
 
         return {
-          durationText,
-          distanceText: formatDistance(totalMeters),
-          waypointOrder: route?.waypoint_order ?? [],
+          durationText: formatDurationMs(route.durationMillis),
+          distanceText: formatDistance(route.distanceMeters),
+          waypointOrder: route.optimizedIntermediateWaypointIndices ?? [],
           status: 'ok',
         };
       } catch {
-        directionsRenderer.setDirections({ routes: [] });
+        clearPolylines();
         return {
           durationText: null,
           distanceText: null,
@@ -785,9 +902,7 @@ export async function createGoogleMapController(
     },
 
     clearDirections() {
-      if (directionsRenderer) {
-        directionsRenderer.setDirections({ routes: [] });
-      }
+      clearPolylines();
     },
   };
 }
