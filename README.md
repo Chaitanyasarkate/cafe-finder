@@ -6,6 +6,7 @@ Find nearby cafes in real time, filter for work-friendly spots, summarize review
 
 ---
 
+
 ## ✨ Features
 
 - **Real-Time GPS & Live Tracking**: Uses high-accuracy browser geolocation (`getCurrentPosition` + optional `watchPosition` **Live Track** mode) to show your position and live distances to nearby cafes.
